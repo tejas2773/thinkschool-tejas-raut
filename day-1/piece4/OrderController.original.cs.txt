@@ -1,0 +1,320 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+
+namespace OrdersApi;
+
+public static class OrderController
+{
+    public static IEndpointRouteBuilder MapOrderController(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapPost("/api/orders", async Task<object> (
+            OrderRequest request, HttpContext httpContext, OrderDbContext db) =>
+        {
+            var startedAt = DateTime.UtcNow;
+            var warnings = new List<string>();
+            var errors = new List<string>();
+            var correlationId = httpContext.TraceIdentifier;
+            var remoteAddress = httpContext.Connection.RemoteIpAddress?.ToString();
+
+            if (request.Customer == null) errors.Add("Customer information is required.");
+            if (request.Items == null || request.Items.Count == 0) errors.Add("Order items are required.");
+            if (request.Currency == null) request.Currency = "USD";
+            request.Currency = request.Currency.Trim().ToUpperInvariant();
+            if (request.Currency.Length != 3) errors.Add("Currency must be three characters.");
+
+            if (request.Customer != null)
+            {
+                if (string.IsNullOrWhiteSpace(request.Customer.Name)) errors.Add("Customer name is required.");
+                if (request.Customer.Name != null && request.Customer.Name.Length > 100) errors.Add("Customer name is too long.");
+                if (request.Customer.Email != null && !request.Customer.Email.Contains('@')) errors.Add("Customer email is invalid.");
+                if (request.Customer.Phone != null && request.Customer.Phone.Length > 30) errors.Add("Customer phone is too long.");
+            }
+            if (request.Items != null)
+            {
+                if (request.Items.Count > 50) errors.Add("An order may contain at most 50 items.");
+                for (var i = 0; i < request.Items.Count; i++)
+                {
+                    var item = request.Items[i];
+                    if (item == null) { errors.Add($"Item {i + 1} is missing."); continue; }
+                    if (item.ProductId < 1) errors.Add($"Item {i + 1} has an invalid product.");
+                    if (item.Quantity < 1) errors.Add($"Item {i + 1} quantity must be positive.");
+                    if (item.Quantity > 200) errors.Add($"Item {i + 1} quantity is too large.");
+                    if (item.UnitPrice < 0) errors.Add($"Item {i + 1} price cannot be negative.");
+                }
+            }
+
+            if (request.Address != null)
+            {
+                if (string.IsNullOrWhiteSpace(request.Address.Line1)) errors.Add("Shipping address is required.");
+                if (string.IsNullOrWhiteSpace(request.Address.City)) errors.Add("Shipping city is required.");
+                if (string.IsNullOrWhiteSpace(request.Address.PostalCode)) errors.Add("Shipping postal code is required.");
+            }
+            if (errors.Count > 0)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return new { success = false, errors, correlationId };
+            }
+            var email = request.Customer!.Email!.Trim().ToLowerInvariant();
+            var name = request.Customer.Name!.Trim();
+            var customer = db.Customers.FirstOrDefault(c => c.Email == email);
+            if (customer == null)
+            {
+                customer = new CustomerEntity { Name = name, Email = email, Phone = request.Customer.Phone, IsActive = true, CreatedAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow };
+                db.Customers.Add(customer);
+                db.SaveChanges();
+            }
+            else
+            {
+                customer.Name = name;
+                customer.Phone = request.Customer.Phone;
+                customer.LastSeenAt = DateTime.UtcNow;
+                if (!customer.IsActive) { customer.IsActive = true; warnings.Add("Customer was reactivated."); }
+                db.SaveChanges();
+            }
+            var productIds = new List<int>();
+            if (request.Items != null)
+                foreach (var requested in request.Items)
+                    if (requested != null) productIds.Add(requested.ProductId);
+
+            var products = db.Products.Where(p => productIds.Contains(p.Id)).ToList();
+            if (products.Count != productIds.Distinct().Count())
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return new { success = false, error = "One or more products were not found.", correlationId };
+            }
+
+            var order = new OrderEntity
+            {
+                CustomerId = customer.Id, Customer = customer, Currency = request.Currency,
+                Status = "Pending", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+                CustomerNote = request.Note, RemoteAddress = remoteAddress, Lines = new List<OrderLineEntity>()
+            };
+            decimal subtotal = 0;
+            decimal totalWeight = 0;
+            var lineNumber = 1;
+            var touchedProducts = new List<ProductEntity>();
+
+            for (var i = 0; i < request.Items!.Count - 1; i++)
+            {
+                var requested = request.Items[i];
+                if (requested == null) continue;
+                var product = products.FirstOrDefault(p => p.Id == requested.ProductId);
+                if (product == null) { warnings.Add($"Product {requested.ProductId} was skipped."); continue; }
+                if (!product.IsAvailable)
+                {
+                    httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+                    return new { success = false, error = $"{product.Name} is unavailable.", productId = product.Id, correlationId };
+                }
+                if (product.StockQuantity < requested.Quantity)
+                {
+                    httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+                    return new { success = false, error = $"Insufficient stock for {product.Name}.", available = product.StockQuantity, requested = requested.Quantity, correlationId };
+                }
+
+                var price = requested.UnitPrice > 0 ? requested.UnitPrice : product.Price;
+                if (price > product.Price * 1.25m) { warnings.Add($"Price for {product.Name} was adjusted."); price = product.Price; }
+                var lineTotal = decimal.Round(price * requested.Quantity, 2, MidpointRounding.AwayFromZero);
+                var line = new OrderLineEntity
+                {
+                    ProductId = product.Id, Product = product, ProductName = product.Name,
+                    Quantity = requested.Quantity, UnitPrice = price, LineTotal = lineTotal,
+                    LineNumber = lineNumber, CreatedAt = DateTime.UtcNow
+                };
+                order.Lines.Add(line);
+                subtotal += lineTotal;
+                totalWeight += product.Weight * requested.Quantity;
+                lineNumber++;
+                touchedProducts.Add(product);
+            }
+
+            if (order.Lines.Count == 0)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return new { success = false, error = "No valid order lines were supplied.", warnings, correlationId };
+            }
+            var discountAmount = 0m;
+            if (!string.IsNullOrWhiteSpace(request.DiscountCode))
+            {
+                var discount = db.DiscountCodes.FirstOrDefault(d => d.Code == request.DiscountCode);
+                if (discount == null || !discount.IsActive) warnings.Add("Discount code was not applied.");
+                else if (discount.ExpiresAt.HasValue && discount.ExpiresAt.Value < DateTime.UtcNow) warnings.Add("Discount code has expired.");
+                else if (subtotal >= discount.MinimumSpend)
+                    discountAmount = decimal.Round(subtotal * discount.PercentOff / 100m, 2, MidpointRounding.AwayFromZero);
+            }
+            if (discountAmount > subtotal) discountAmount = subtotal;
+
+            var shipping = request.ShippingMethod == "express" ? 15m : subtotal >= 60m ? 0m : 6m;
+            if (totalWeight > 20m) shipping += decimal.Round((totalWeight - 20m) * 0.25m, 2, MidpointRounding.AwayFromZero);
+            var taxable = subtotal - discountAmount;
+            var tax = decimal.Round(taxable * 0.08m, 2);
+            var total = taxable + shipping + tax;
+            order.Subtotal = subtotal; order.Discount = discountAmount; order.Shipping = shipping;
+            order.Tax = tax; order.Total = total;
+
+            if (request.Address != null)
+            {
+                order.AddressLine1 = request.Address.Line1;
+                order.AddressLine2 = request.Address.Line2;
+                order.City = request.Address.City;
+                order.PostalCode = request.Address.PostalCode;
+            }
+
+            if (request.PaymentMethod == "invoice" && total > 500m)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+                return new { success = false, error = "Invoice orders cannot exceed 500.", amount = total, correlationId };
+            }
+            if (request.PaymentMethod == "card")
+            {
+                order.PaymentStatus = "Authorized";
+                order.PaymentReference = Guid.NewGuid().ToString("N");
+            }
+            else if (request.PaymentMethod == "invoice") order.PaymentStatus = "AwaitingInvoice";
+            else { order.PaymentStatus = "Unpaid"; warnings.Add("Payment method was not recognized."); }
+
+            order.OrderNumber = "ORD-" + DateTime.UtcNow.ToString("yyyyMMdd") + "-" +
+                Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();
+            db.Orders.Add(order);
+            foreach (var product in touchedProducts)
+            {
+                var line = order.Lines.FirstOrDefault(l => l.ProductId == product.Id);
+                if (line != null) { product.StockQuantity -= line.Quantity; product.UpdatedAt = DateTime.UtcNow; }
+            }
+            try { db.SaveChanges(); }
+            catch
+            {
+            }
+
+            try
+            {
+                if (request.SendConfirmation)
+                {
+                    db.OrderNotifications.Add(new OrderNotificationEntity { OrderId = order.Id, Email = email, CreatedAt = DateTime.UtcNow, IsSent = false });
+                    db.SaveChanges();
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                db.OrderAudits.Add(new OrderAuditEntity
+                {
+                    OrderId = order.Id, Action = "Created", Details = $"Created from {remoteAddress ?? "unknown"}",
+                    CorrelationId = correlationId, CreatedAt = DateTime.UtcNow
+                });
+                db.SaveChanges();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                customer.OrderCount = db.Orders.Where(o => o.CustomerId == customer.Id).Count();
+                customer.TotalSpent += total;
+                customer.LastSeenAt = DateTime.UtcNow;
+                db.SaveChanges();
+            }
+            catch
+            {
+            }
+            await Task.CompletedTask;
+            httpContext.Response.StatusCode = StatusCodes.Status201Created;
+            return new
+            {
+                success = true, id = order.Id, number = order.OrderNumber, status = order.Status,
+                currency = order.Currency, subtotal = order.Subtotal, discount = order.Discount,
+                shipping = order.Shipping, tax = order.Tax, total = order.Total,
+                lineCount = order.Lines.Count, warnings, correlationId,
+                elapsedMilliseconds = (DateTime.UtcNow - startedAt).TotalMilliseconds
+            };
+        });
+        return endpoints;
+    }
+}
+
+public sealed class OrderDbContext : DbContext
+{
+    public OrderDbContext(DbContextOptions<OrderDbContext> options) : base(options) { }
+    public DbSet<CustomerEntity> Customers => Set<CustomerEntity>(); public DbSet<ProductEntity> Products => Set<ProductEntity>();
+    public DbSet<OrderEntity> Orders => Set<OrderEntity>(); public DbSet<DiscountCodeEntity> DiscountCodes => Set<DiscountCodeEntity>();
+    public DbSet<OrderNotificationEntity> OrderNotifications => Set<OrderNotificationEntity>(); public DbSet<OrderAuditEntity> OrderAudits => Set<OrderAuditEntity>();
+}
+
+public sealed class OrderRequest
+{
+    public CustomerInput? Customer { get; set; } public List<OrderItemInput?>? Items { get; set; }
+    public string? Currency { get; set; } = "USD"; public string? Note { get; set; }
+    public string? DiscountCode { get; set; } public string? ShippingMethod { get; set; }
+    public string? PaymentMethod { get; set; } public bool SendConfirmation { get; set; } = true;
+    public AddressInput? Address { get; set; }
+}
+
+public sealed class CustomerInput { public string? Name { get; set; } public string? Email { get; set; } public string? Phone { get; set; } }
+public sealed class OrderItemInput { public int ProductId { get; set; } public int Quantity { get; set; } public decimal UnitPrice { get; set; } }
+public sealed class AddressInput { public string? Line1 { get; set; } public string? Line2 { get; set; } public string? City { get; set; } public string? PostalCode { get; set; } }
+
+public sealed class CustomerEntity
+{
+    public int Id { get; set; } public string Name { get; set; } = "";
+    public string Email { get; set; } = ""; public string? Phone { get; set; }
+    public bool IsActive { get; set; } public int OrderCount { get; set; }
+    public decimal TotalSpent { get; set; } public DateTime CreatedAt { get; set; }
+    public DateTime LastSeenAt { get; set; }
+}
+
+public sealed class ProductEntity
+{
+    public int Id { get; set; } public string Name { get; set; } = "";
+    public decimal Price { get; set; } public decimal Weight { get; set; }
+    public int StockQuantity { get; set; } public bool IsAvailable { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+public sealed class OrderEntity
+{
+    public int Id { get; set; } public string OrderNumber { get; set; } = "";
+    public int CustomerId { get; set; } public CustomerEntity? Customer { get; set; }
+    public string Currency { get; set; } = "USD"; public string Status { get; set; } = "";
+    public string PaymentStatus { get; set; } = ""; public string? PaymentReference { get; set; }
+    public decimal Subtotal { get; set; } public decimal Discount { get; set; }
+    public decimal Shipping { get; set; } public decimal Tax { get; set; } public decimal Total { get; set; }
+    public string? CustomerNote { get; set; } public string? RemoteAddress { get; set; }
+    public string? AddressLine1 { get; set; } public string? AddressLine2 { get; set; }
+    public string? City { get; set; } public string? PostalCode { get; set; }
+    public DateTime CreatedAt { get; set; } public DateTime UpdatedAt { get; set; }
+    public List<OrderLineEntity> Lines { get; set; } = new();
+}
+
+public sealed class OrderLineEntity
+{
+    public int Id { get; set; } public int OrderId { get; set; }
+    public int ProductId { get; set; } public ProductEntity? Product { get; set; }
+    public string ProductName { get; set; } = ""; public int Quantity { get; set; }
+    public decimal UnitPrice { get; set; } public decimal LineTotal { get; set; }
+    public int LineNumber { get; set; } public DateTime CreatedAt { get; set; }
+}
+
+public sealed class DiscountCodeEntity
+{
+    public int Id { get; set; } public string Code { get; set; } = "";
+    public bool IsActive { get; set; } public decimal PercentOff { get; set; }
+    public decimal MinimumSpend { get; set; } public DateTime? ExpiresAt { get; set; }
+}
+
+public sealed class OrderNotificationEntity
+{
+    public int Id { get; set; } public int OrderId { get; set; }
+    public string Email { get; set; } = ""; public DateTime CreatedAt { get; set; }
+    public bool IsSent { get; set; }
+}
+
+public sealed class OrderAuditEntity
+{
+    public int Id { get; set; } public int OrderId { get; set; }
+    public string Action { get; set; } = ""; public string Details { get; set; } = "";
+    public string CorrelationId { get; set; } = ""; public DateTime CreatedAt { get; set; }
+}
