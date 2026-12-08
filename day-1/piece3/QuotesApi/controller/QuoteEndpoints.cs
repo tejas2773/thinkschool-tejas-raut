@@ -47,23 +47,15 @@ public static class QuoteEndpoints
 
     private static async Task<IResult> CreateQuoteAsync(CreateQuoteRequest request,QuoteService service,CancellationToken cancellationToken)
     {
-        var errors = new Dictionary<string, string[]>();
+        var (quote, errors) = await service.CreateAsync(request.Author, request.Text, cancellationToken);
 
-        if (string.IsNullOrWhiteSpace(request.Author))
+        if (quote is null)
         {
-            errors["author"] = new[] { "Author is required." };
+            return Results.ValidationProblem(errors
+                .GroupBy(e => e.Field)
+                .ToDictionary(g => g.Key, g => g.Select(e => e.Message).ToArray()));
         }
 
-        if (string.IsNullOrWhiteSpace(request.Text))
-        {
-            errors["text"] = new[] { "Quote text is required." };
-        }
-
-        if (errors.Count > 0)
-        {
-            return Results.ValidationProblem(errors);
-        }
-        var quote = await service.CreateAsync(request.Author!, request.Text!, cancellationToken);
         return Results.Created($"/api/quotes/{quote.Id}", quote);
     }
 

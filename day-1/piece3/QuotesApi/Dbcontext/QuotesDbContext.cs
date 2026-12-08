@@ -14,6 +14,8 @@ public class QuotesDbContext : DbContext
 {
     base.OnModelCreating(modelBuilder);
 
+    modelBuilder.Entity<Quote>().HasQueryFilter(q => !q.IsDeleted);
+
     var collection = modelBuilder.Entity<Collection>();
 
     collection.Property(c => c.Name)
