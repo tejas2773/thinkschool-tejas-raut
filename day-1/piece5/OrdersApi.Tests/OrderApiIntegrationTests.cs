@@ -64,4 +64,98 @@ public sealed class OrderApiIntegrationTests
             });
         }
     }
+
+    // Test: validation rejects orders with negative quantity
+    [Fact]
+    public async Task RejectsOrderWithNegativeQuantity()
+    {
+        using var factory = new OrdersApiFactory();
+        using var client = factory.CreateClient();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        db.Products.Add(new ProductEntity
+        {
+            Id = 1,
+            Name = "Available item",
+            Price = 12m,
+            Weight = 1m,
+            StockQuantity = 5,
+            IsAvailable = true
+        });
+        await db.SaveChangesAsync();
+
+        var request = new
+        {
+            customer = new { name = "Integration Customer", email = "integration@example.com" },
+            items = new[] { new { productId = 1, quantity = -1, unitPrice = 1m } },
+            sendConfirmation = false
+        };
+        using var response = await client.PostAsJsonAsync("/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    // Test: validation rejects orders with zero quantity
+    [Fact]
+    public async Task RejectsOrderWithZeroQuantity()
+    {
+        using var factory = new OrdersApiFactory();
+        using var client = factory.CreateClient();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        db.Products.Add(new ProductEntity
+        {
+            Id = 1,
+            Name = "Available item",
+            Price = 12m,
+            Weight = 1m,
+            StockQuantity = 5,
+            IsAvailable = true
+        });
+        await db.SaveChangesAsync();
+
+        var request = new
+        {
+            customer = new { name = "Integration Customer", email = "integration@example.com" },
+            items = new[] { new { productId = 1, quantity = 0, unitPrice = 1m } },
+            sendConfirmation = false
+        };
+        using var response = await client.PostAsJsonAsync("/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    // Test: validation rejects orders with quantity greater than 200
+    [Fact]
+    public async Task RejectsOrderWithQuantityGreaterThan200()
+    {
+        using var factory = new OrdersApiFactory();
+        using var client = factory.CreateClient();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        db.Products.Add(new ProductEntity
+        {
+            Id = 1,
+            Name = "Available item",
+            Price = 12m,
+            Weight = 1m,
+            StockQuantity = 5,
+            IsAvailable = true
+        });
+        await db.SaveChangesAsync();
+
+        var request = new
+        {
+            customer = new { name = "Integration Customer", email = "integration@example.com" },
+            items = new[] { new { productId = 1, quantity = 201, unitPrice = 1m } },
+            sendConfirmation = false
+        };
+        using var response = await client.PostAsJsonAsync("/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
 }
