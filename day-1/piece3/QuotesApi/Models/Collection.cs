@@ -41,6 +41,11 @@ public sealed class Collection
 
     public bool RemoveItem(int quoteId)
     {
-        return _items.RemoveAll(item => item.QuoteId == quoteId) > 0;
+        if (_items.RemoveAll(item => item.QuoteId == quoteId) == 0)
+        {
+            throw new InvalidOperationException("This quote is not in the collection.");
+        }
+
+        return true;
     }
 }
