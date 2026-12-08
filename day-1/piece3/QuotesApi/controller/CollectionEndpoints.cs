@@ -54,7 +54,9 @@ public static class CollectionEndpoints
         }
         catch (InvalidOperationException ex)
         {
-            return Results.Conflict(ex.Message);
+            return Results.Problem(
+            detail: ex.Message,
+            statusCode: StatusCodes.Status400BadRequest);
         }
 
         await repository.Update(collection);
