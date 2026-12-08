@@ -24,7 +24,7 @@ public sealed class Collection
         OwnerId = ownerId;
     }
 
-    public void AddItem(int quoteId)
+    public void AddItem(int quoteId,DateTime addedAtUtc)
     {
         if (_items.Any(item => item.QuoteId == quoteId))
         {
@@ -36,7 +36,7 @@ public sealed class Collection
             throw new InvalidOperationException("A collection can contain at most 50 quotes.");
         }
 
-        _items.Add(new CollectionItem(quoteId, DateTime.UtcNow));
+        _items.Add(new CollectionItem(quoteId, addedAtUtc));
     }
 
     public bool RemoveItem(int quoteId)

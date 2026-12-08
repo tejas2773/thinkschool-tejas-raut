@@ -1,3 +1,4 @@
+using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
 
 public static class CollectionEndpoints
@@ -34,7 +35,8 @@ public static class CollectionEndpoints
         int id,
         int quoteId,
         ICollectionRepository repository,
-        QuotesDbContext db)
+        QuotesDbContext db,
+        IClock _clock)
     {
         var collection = await repository.GetById(id);
 
@@ -50,7 +52,7 @@ public static class CollectionEndpoints
 
         try
         {
-            collection.AddItem(quoteId);
+            collection.AddItem(quoteId,_clock.UtcNow.UtcDateTime);
         }
         catch (InvalidOperationException ex)
         {
