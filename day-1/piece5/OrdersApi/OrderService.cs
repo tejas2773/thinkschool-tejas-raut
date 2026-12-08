@@ -1,12 +1,7 @@
 namespace OrdersApi;
 
-public sealed class OrderService(IOrderRepository repository)
+public sealed class OrderService(IOrderRepository repository, ShippingCalculator shippingCalculator)
 {
-    private const decimal FreeShippingSubtotal = 60m;
-    private const decimal ExpressShippingCost = 15m;
-    private const decimal StandardShippingCost = 6m;
-    private const decimal HeavyShipmentWeightLimit = 20m;
-    private const decimal HeavyShipmentCostPerWeightUnit = 0.25m;
     private const decimal SalesTaxRate = 0.08m;
     private const decimal InvoiceOrderLimit = 500m;
 
@@ -245,17 +240,7 @@ public sealed class OrderService(IOrderRepository repository)
             discountAmount = subtotal;
         }
 
-        var shipping = request.ShippingMethod == "express"
-            ? ExpressShippingCost
-            : subtotal >= FreeShippingSubtotal ? 0m : StandardShippingCost;
-
-        if (totalWeight > HeavyShipmentWeightLimit)
-        {
-            shipping += decimal.Round(
-                (totalWeight - HeavyShipmentWeightLimit) * HeavyShipmentCostPerWeightUnit,
-                2,
-                MidpointRounding.AwayFromZero);
-        }
+        var shipping = shippingCalculator.Calculate(request.ShippingMethod, subtotal, totalWeight);
 
         var taxable = subtotal - discountAmount;
         var tax = decimal.Round(taxable * SalesTaxRate, 2);

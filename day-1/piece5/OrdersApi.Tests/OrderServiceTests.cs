@@ -9,7 +9,7 @@ public sealed class OrderServiceTests
     public async Task MissingCustomerEmailReturnsValidationErrorWithoutSaving()
     {
         var repository = new FakeOrderRepository(new ProductEntity { Id = 1, Price = 10m, StockQuantity = 4, IsAvailable = true });
-        var service = new OrderService(repository);
+        var service = new OrderService(repository, CreateShippingCalculator());
         var request = CreateRequest(new OrderItemInput { ProductId = 1, Quantity = 1 });
         request.Customer!.Email = null;
 
@@ -26,7 +26,7 @@ public sealed class OrderServiceTests
         var repository = new FakeOrderRepository(
             new ProductEntity { Id = 1, Name = "First", Price = 10m, StockQuantity = 4, IsAvailable = true },
             new ProductEntity { Id = 2, Name = "Last", Price = 20m, StockQuantity = 4, IsAvailable = true });
-        var service = new OrderService(repository);
+        var service = new OrderService(repository, CreateShippingCalculator());
         var request = CreateRequest(
             new OrderItemInput { ProductId = 1, Quantity = 1 },
             new OrderItemInput { ProductId = 2, Quantity = 1 });
@@ -44,7 +44,7 @@ public sealed class OrderServiceTests
     {
         var product = new ProductEntity { Id = 1, Name = "Limited", Price = 10m, StockQuantity = 3, IsAvailable = true };
         var repository = new FakeOrderRepository(product);
-        var service = new OrderService(repository);
+        var service = new OrderService(repository, CreateShippingCalculator());
         var request = CreateRequest(
             new OrderItemInput { ProductId = 1, Quantity = 2 },
             new OrderItemInput { ProductId = 1, Quantity = 2 });
@@ -64,6 +64,9 @@ public sealed class OrderServiceTests
         Items = items.ToList(),
         SendConfirmation = false
     };
+
+    private static ShippingCalculator CreateShippingCalculator() =>
+        new([new StandardShippingStrategy(), new ExpressShippingStrategy()]);
 
     private sealed class FakeOrderRepository(params ProductEntity[] products) : IOrderRepository
     {
