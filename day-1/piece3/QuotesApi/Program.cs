@@ -1,7 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using QuotesApi.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddInfrastructure();
+builder.Services.AddSingleton<IClock, SystemClock>();
+
 var app = builder.Build();
 app.UseExceptionHandler();
 

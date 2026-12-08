@@ -7,7 +7,7 @@ public static class InfrastructureExtensions
         services.AddDbContext<QuotesDbContext>(options =>
             options.UseSqlite("Data Source=quotes.db"));
         services.AddScoped<IQuoteRepository, QuoteRepository>();
-        services.AddScoped<QuoteService>();
+        services.AddTransient<QuoteService>();
         services.AddScoped<ICollectionRepository, CollectionRepository>();
         services.AddProblemDetails();
         return services;
