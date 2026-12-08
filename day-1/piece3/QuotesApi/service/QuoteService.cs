@@ -14,16 +14,19 @@ public class QuoteService
         return _repository.GetPageAsync(page, size, cancellationToken);
     }
 
-    public async Task<Quote> CreateAsync(string author, string text, CancellationToken cancellationToken){
-        var quote = new Quote
-        {
-            Author = author,
-            Text = text
-        };
+    public async Task<(Quote? Quote, IReadOnlyList<DomainError> Errors)> CreateAsync(
+        string? author, string? text, CancellationToken cancellationToken)
+    {
+        var result = Quote.Create(author, text);
 
-        await _repository.AddAsync(quote, cancellationToken);
-        _logger.LogInformation("Created quote {QuoteId}", quote.Id);
-        return quote;
+        if (result.Quote is null)
+        {
+            return result;
+        }
+
+        await _repository.AddAsync(result.Quote, cancellationToken);
+        _logger.LogInformation("Created quote {QuoteId}", result.Quote.Id);
+        return result;
     }
 
     public Task<Quote?> GetByIdAsync(int id, CancellationToken cancellationToken)
