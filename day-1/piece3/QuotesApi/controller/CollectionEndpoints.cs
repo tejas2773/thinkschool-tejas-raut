@@ -14,7 +14,8 @@ public static class CollectionEndpoints
 
     private static async Task<IResult> CreateCollection(
         CreateCollectionRequest request,
-        ICollectionRepository repository)
+        ICollectionRepository repository,
+        CancellationToken cancellationToken)
     {
         Collection collection;
 
@@ -27,7 +28,7 @@ public static class CollectionEndpoints
             return Results.BadRequest(ex.Message);
         }
 
-        await repository.Add(collection);
+        await repository.Add(collection, cancellationToken);
         return Results.Json(collection, statusCode: StatusCodes.Status201Created);
     }
 
@@ -36,16 +37,17 @@ public static class CollectionEndpoints
         int quoteId,
         ICollectionRepository repository,
         QuotesDbContext db,
-        IClock _clock)
+        IClock _clock,
+        CancellationToken cancellationToken)
     {
-        var collection = await repository.GetById(id);
+        var collection = await repository.GetById(id, cancellationToken);
 
         if (collection is null)
         {
             return Results.NotFound("Collection not found.");
         }
 
-        if (!await db.Quotes.AnyAsync(quote => quote.Id == quoteId))
+        if (!await db.Quotes.AnyAsync(quote => quote.Id == quoteId,cancellationToken))
         {
             return Results.NotFound("Quote not found.");
         }
@@ -61,23 +63,24 @@ public static class CollectionEndpoints
             statusCode: StatusCodes.Status400BadRequest);
         }
 
-        await repository.Update(collection);
+        await repository.Update(collection, cancellationToken);
         return Results.NoContent();
     }
 
     private static async Task<IResult> RemoveQuote(
         int id,
         int quoteId,
-        ICollectionRepository repository)
+        ICollectionRepository repository,
+        CancellationToken cancellationToken)
     {
-        var collection = await repository.GetById(id);
+        var collection = await repository.GetById(id, cancellationToken);
 
         if (collection is null || !collection.RemoveItem(quoteId))
         {
             return Results.NotFound();
         }
 
-        await repository.Update(collection);
+        await repository.Update(collection, cancellationToken);
         return Results.NoContent();
     }
 

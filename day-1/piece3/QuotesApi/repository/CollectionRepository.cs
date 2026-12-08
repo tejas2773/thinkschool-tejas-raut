@@ -9,27 +9,27 @@ public class CollectionRepository : ICollectionRepository
         _db = db;
     }
 
-    public Task<Collection?> GetById(int id)
+    public Task<Collection?> GetById(int id, CancellationToken cancellationToken)
     {
         return _db.Collections
             .AsTracking()
-            .SingleOrDefaultAsync(collection => collection.Id == id);
+            .SingleOrDefaultAsync(collection => collection.Id == id, cancellationToken);
     }
 
-    public async Task Add(Collection collection)
+    public async Task Add(Collection collection, CancellationToken cancellationToken)
     {
         _db.Collections.Add(collection);
-        await _db.SaveChangesAsync();
+        await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task Update(Collection collection)
+    public Task Update(Collection collection, CancellationToken cancellationToken)
     {
-        await _db.SaveChangesAsync();
+        return _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task Delete(Collection collection)
+    public async Task Delete(Collection collection, CancellationToken cancellationToken)
     {
         _db.Collections.Remove(collection);
-        await _db.SaveChangesAsync();
+        await _db.SaveChangesAsync(cancellationToken);
     }
 }
