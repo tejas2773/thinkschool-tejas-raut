@@ -8,4 +8,27 @@ public class QuotesDbContext : DbContext
     }
 
     public DbSet<Quote> Quotes => Set<Quote>();
+    public DbSet<Collection> Collections => Set<Collection>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    base.OnModelCreating(modelBuilder);
+
+    var collection = modelBuilder.Entity<Collection>();
+
+    collection.Property(c => c.Name)
+        .IsRequired()
+        .HasMaxLength(80);
+
+    collection.OwnsMany(c => c.Items, items =>
+    {
+        items.ToTable("CollectionItems");
+        items.WithOwner().HasForeignKey("CollectionId");
+        items.HasKey("CollectionId", nameof(CollectionItem.QuoteId));
+    });
+
+    collection.Navigation(c => c.Items)
+        .HasField("_items")
+        .UsePropertyAccessMode(PropertyAccessMode.Field);
+}
 }

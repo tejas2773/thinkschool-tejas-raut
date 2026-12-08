@@ -8,6 +8,7 @@ public static class InfrastructureExtensions
             options.UseSqlite("Data Source=quotes.db"));
         services.AddScoped<IQuoteRepository, QuoteRepository>();
         services.AddScoped<QuoteService>();
+        services.AddScoped<ICollectionRepository, CollectionRepository>();
         services.AddProblemDetails();
         return services;
     }
