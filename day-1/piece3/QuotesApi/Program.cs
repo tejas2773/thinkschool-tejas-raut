@@ -13,5 +13,5 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 
 app.MapGet("/", () => "Hello World!");
-
+app.MapCollectionEndpoints();
 app.Run();

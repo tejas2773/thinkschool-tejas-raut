@@ -1,0 +1,81 @@
+using Microsoft.EntityFrameworkCore;
+
+public static class CollectionEndpoints
+{
+    public static void MapCollectionEndpoints(this WebApplication app)
+    {
+        var collections = app.MapGroup("/collections");
+
+        collections.MapPost("/", CreateCollection);
+        collections.MapPost("/{id:int}/items/{quoteId:int}", AddQuote);
+        collections.MapDelete("/{id:int}/items/{quoteId:int}", RemoveQuote);
+    }
+
+    private static async Task<IResult> CreateCollection(
+        CreateCollectionRequest request,
+        ICollectionRepository repository)
+    {
+        Collection collection;
+
+        try
+        {
+            collection = new Collection(request.Name, request.OwnerId);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(ex.Message);
+        }
+
+        await repository.Add(collection);
+        return Results.Json(collection, statusCode: StatusCodes.Status201Created);
+    }
+
+    private static async Task<IResult> AddQuote(
+        int id,
+        int quoteId,
+        ICollectionRepository repository,
+        QuotesDbContext db)
+    {
+        var collection = await repository.GetById(id);
+
+        if (collection is null)
+        {
+            return Results.NotFound("Collection not found.");
+        }
+
+        if (!await db.Quotes.AnyAsync(quote => quote.Id == quoteId))
+        {
+            return Results.NotFound("Quote not found.");
+        }
+
+        try
+        {
+            collection.AddItem(quoteId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.Conflict(ex.Message);
+        }
+
+        await repository.Update(collection);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> RemoveQuote(
+        int id,
+        int quoteId,
+        ICollectionRepository repository)
+    {
+        var collection = await repository.GetById(id);
+
+        if (collection is null || !collection.RemoveItem(quoteId))
+        {
+            return Results.NotFound();
+        }
+
+        await repository.Update(collection);
+        return Results.NoContent();
+    }
+
+    public sealed record CreateCollectionRequest(string Name, int OwnerId);
+}
