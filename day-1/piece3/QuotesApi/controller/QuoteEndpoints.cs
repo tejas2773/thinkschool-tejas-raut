@@ -3,9 +3,9 @@ public static class QuoteEndpoints
     public static void MapQuoteEndpoints(this WebApplication app)
     {
         app.MapGet("/api/quotes", GetQuotesAsync);
-        app.MapPost("/api/quotes", CreateQuoteAsync);
+        app.MapPost("/api/quotes", CreateQuoteAsync).RequireAuthorization();
         app.MapGet("/api/quotes/{id:int}", GetQuoteByIdAsync);
-        app.MapDelete("/api/quotes/{id:int}", DeleteQuoteAsync);
+        app.MapDelete("/api/quotes/{id:int}", DeleteQuoteAsync).RequireAuthorization();
     }
 
     private static async Task<IResult> GetQuotesAsync(
@@ -56,7 +56,7 @@ public static class QuoteEndpoints
                 .ToDictionary(g => g.Key, g => g.Select(e => e.Message).ToArray()));
         }
 
-        return Results.Created($"/api/quotes/{quote.Id}", quote);
+        return Results.Ok(quote);
     }
 
     private static async Task<IResult> GetQuoteByIdAsync(
