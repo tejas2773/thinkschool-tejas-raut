@@ -1,9 +1,11 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 public static class QuoteEndpoints
 {
     public static void MapQuoteEndpoints(this WebApplication app)
     {
         app.MapGet("/api/quotes", GetQuotesAsync);
-        app.MapPost("/api/quotes", CreateQuoteAsync).RequireAuthorization();
+        app.MapPost("/api/quotes", CreateQuoteAsync).RequireAuthorization().RequireAuthorization("can-create-quotes");
         app.MapGet("/api/quotes/{id:int}", GetQuoteByIdAsync);
         app.MapDelete("/api/quotes/{id:int}", DeleteQuoteAsync).RequireAuthorization();
     }
@@ -45,15 +47,44 @@ public static class QuoteEndpoints
         return Results.Ok(quotes);
     }
 
-    private static async Task<IResult> CreateQuoteAsync(CreateQuoteRequest request,QuoteService service,CancellationToken cancellationToken)
+    internal static string? GetOwnerKey(ClaimsPrincipal user)
+{
+    var issuer = user.FindFirst("iss")?.Value;
+    var subject = user.FindFirst("sub")?.Value
+        ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+    if (string.IsNullOrWhiteSpace(issuer) ||
+        string.IsNullOrWhiteSpace(subject))
     {
-        var (quote, errors) = await service.CreateAsync(request.Author, request.Text, cancellationToken);
+        return null;
+    }
+
+    return $"{issuer}|{subject}";
+}
+
+    private static async Task<IResult> CreateQuoteAsync(
+    CreateQuoteRequest request,
+    QuoteService service,
+    CancellationToken cancellationToken,
+    ClaimsPrincipal user)
+    {
+        var ownerKey = GetOwnerKey(user);
+
+        if (ownerKey is null)
+        {
+            return Results.Forbid();
+        }
+
+        var (quote, errors) = await service.CreateAsync(
+            request.Author, request.Text, cancellationToken, ownerKey);
 
         if (quote is null)
         {
             return Results.ValidationProblem(errors
-                .GroupBy(e => e.Field)
-                .ToDictionary(g => g.Key, g => g.Select(e => e.Message).ToArray()));
+                .GroupBy(error => error.Field)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Select(error => error.Message).ToArray()));
         }
 
         return Results.Ok(quote);
@@ -77,16 +108,27 @@ public static class QuoteEndpoints
     private static async Task<IResult> DeleteQuoteAsync(
     int id,
     QuoteService service,
+    ClaimsPrincipal user,
+    IAuthorizationService authorization,
     CancellationToken cancellationToken)
+{
+    var quote = await service.GetByIdAsync(id, cancellationToken);
+
+    if (quote is null)
     {
-        var deleted = await service.DeleteAsync(id, cancellationToken);
-
-        if (!deleted)
-        {
-            return Results.NotFound();
-        }
-
-        return Results.NoContent();
+        return Results.NotFound();
     }
+
+    var result = await authorization.AuthorizeAsync(
+        user, quote, "can-delete-quote");
+
+    if (!result.Succeeded)
+    {
+        return Results.Forbid();
+    }
+
+    var deleted = await service.DeleteAsync(id, cancellationToken);
+    return deleted ? Results.NoContent() : Results.NotFound();
+}
 
 }

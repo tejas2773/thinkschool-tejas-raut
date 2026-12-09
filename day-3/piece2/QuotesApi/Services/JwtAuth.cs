@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace QuotesApi.Services;
 
@@ -105,7 +106,8 @@ public static class JwtAuth
                     }
                 };
             });
-
+        
+        services.AddSingleton<IAuthorizationHandler, QuoteOwnerHandler>();
         services.AddAuthorization(options =>
         {
             options.DefaultPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
@@ -117,6 +119,20 @@ public static class JwtAuth
                          claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                              .Contains(entraScope, StringComparer.Ordinal))))
                 .Build();
+                options.AddPolicy("can-delete-quote", policy =>
+                {
+                    policy.RequireAuthenticatedUser();
+                    policy.AddRequirements(new QuoteOwnerRequirement());
+                });
+
+                options.AddPolicy("can-create-quotes", policy =>
+                {
+                    policy.RequireAuthenticatedUser();
+                    policy.RequireAssertion(context =>
+                        !string.IsNullOrWhiteSpace(context.User.FindFirst("sub")?.Value)
+                        || !string.IsNullOrWhiteSpace(
+                            context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value));
+                });
         });
     }
 

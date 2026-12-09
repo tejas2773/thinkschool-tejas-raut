@@ -4,6 +4,8 @@ public sealed record DomainError(string Field, string Message);
 
 public sealed class Quote
 {
+    [JsonIgnore]
+    public string? OwnerKey { get; private init; }
     public const int MaxAuthorLength = 200;
     public const int MaxTextLength = 1000;
 
@@ -16,7 +18,7 @@ public sealed class Quote
 
     private Quote() { } // Used by EF Core.
 
-    public static (Quote? Quote, IReadOnlyList<DomainError> Errors) Create(string? author, string? text)
+    public static (Quote? Quote, IReadOnlyList<DomainError> Errors) Create(string? author, string? text,string? ownerKey = null)
     {
         var errors = new List<DomainError>();
 
@@ -33,7 +35,7 @@ public sealed class Quote
         if (errors.Count > 0)
             return (null, errors);
 
-        return (new Quote { Author = author!, Text = text! }, errors);
+        return (new Quote { Author = author!, Text = text!, OwnerKey = ownerKey}, errors);
     }
 
     public void Delete() => IsDeleted = true;
