@@ -34,11 +34,16 @@ public class QuoteRepository : IQuoteRepository
 
     public async Task<bool> DeleteAsync(int id, CancellationToken cancellationToken)
     {
-        var rowsDeleted = await _db.Quotes
-            .Where(quote => quote.Id == id)
-            .ExecuteDeleteAsync(cancellationToken);
+        var quote = await GetByIdAsync(id, cancellationToken);
 
-        return rowsDeleted > 0;
+        if (quote is null)
+        {
+            return false;
+        }
+
+        quote.Delete();
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
     }
     
 }
