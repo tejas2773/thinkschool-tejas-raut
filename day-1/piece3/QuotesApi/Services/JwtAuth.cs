@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.Authentication;
 
 namespace QuotesApi.Services;
 
@@ -27,9 +28,22 @@ public static class JwtAuth
 
         var key = new SymmetricSecurityKey(keyBytes);
         services.AddSingleton(key);
+        
+        const string combinedScheme = "QuotesApiJwt";
+        const string entraScheme = "Entra";
+        const string entraScope = "access_as_user";
+        var internalScheme = JwtBearerDefaults.AuthenticationScheme;
 
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
+        var tenantId = Guid.Parse(configuration["Entra:TenantId"]
+            ?? throw new InvalidOperationException("Set Entra:TenantId."));
+
+        var apiClientId = Guid.Parse(configuration["Entra:ApiClientId"]
+            ?? throw new InvalidOperationException("Set Entra:ApiClientId."));
+
+        var entraIssuer = $"https://login.microsoftonline.com/{tenantId}/v2.0";
+
+        services.AddAuthentication(combinedScheme)
+            .AddJwtBearer(internalScheme, options =>
             {
                 options.IncludeErrorDetails = true;
                 options.TokenValidationParameters = new TokenValidationParameters
@@ -44,9 +58,66 @@ public static class JwtAuth
                     ValidateLifetime = true,
                     ClockSkew = TimeSpan.Zero
                 };
+            })
+
+            .AddJwtBearer(entraScheme, options =>
+            {
+                options.Authority = entraIssuer;
+                options.MapInboundClaims = false;
+                options.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidateIssuer = true,
+                    ValidIssuer = entraIssuer,
+                    ValidateAudience = true,
+                    ValidAudience = apiClientId.ToString(),
+                    ValidateIssuerSigningKey = true,
+                    ValidateLifetime = true
+                };
+            })
+            .AddPolicyScheme(combinedScheme, "QuotesApi JWT authentication", options =>
+            {
+                options.ForwardDefaultSelector = context =>
+                {
+                    var authorization = context.Request.Headers.Authorization.ToString();
+
+                    if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return internalScheme;
+                    }
+
+                    var token = authorization["Bearer ".Length..].Trim();
+                    var reader = new JwtSecurityTokenHandler();
+
+                    if (!reader.CanReadToken(token))
+                    {
+                        return internalScheme;
+                    }
+
+                    try
+                    {
+                        return reader.ReadJwtToken(token).Issuer == entraIssuer
+                            ? entraScheme
+                            : internalScheme;
+                    }
+                    catch (ArgumentException)
+                    {
+                        return internalScheme;
+                    }
+                };
             });
 
-        services.AddAuthorization();
+        services.AddAuthorization(options =>
+        {
+            options.DefaultPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context =>
+                    context.User.HasClaim(JwtRegisteredClaimNames.Iss, Issuer) ||
+                    (context.User.HasClaim(JwtRegisteredClaimNames.Iss, entraIssuer) &&
+                     context.User.FindAll("scp").Any(claim =>
+                         claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                             .Contains(entraScope, StringComparer.Ordinal))))
+                .Build();
+        });
     }
 
     public static void MapAuthEndpoints(this WebApplication app)
