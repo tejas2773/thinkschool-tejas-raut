@@ -9,12 +9,27 @@ public class QuotesDbContext : DbContext
 
     public DbSet<Quote> Quotes => Set<Quote>();
     public DbSet<Collection> Collections => Set<Collection>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
 {
     base.OnModelCreating(modelBuilder);
 
+    modelBuilder.Entity<RefreshToken>(entity =>
+{
+    entity.HasKey(token => token.Token);
+
+    entity.HasOne<User>()
+        .WithMany()
+        .HasForeignKey(token => token.UserId);
+});
+
     modelBuilder.Entity<Quote>().HasQueryFilter(q => !q.IsDeleted);
+
+    modelBuilder.Entity<User>()
+    .HasIndex(user => user.Email)
+    .IsUnique();
 
     var collection = modelBuilder.Entity<Collection>();
 
