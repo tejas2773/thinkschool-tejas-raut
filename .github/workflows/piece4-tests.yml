@@ -15,5 +15,8 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Run Piece 3 integration tests
+        run: dotnet test day-3/piece3/QuotesApi.Tests/QuotesApi.Tests.csproj --configuration Release
+
       - name: Run Piece 4 tests
         run: dotnet test day-1/piece4/OrdersApi.Tests/OrdersApi.Tests.csproj --configuration Release
