@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  REPORTGENERATOR_VERSION: 5.6.3
+  COVERAGE_THRESHOLD: 70
+  TEST_PROJECT_COUNT: 4
+
+jobs:
+  build-and-test:
+    name: build-and-test
+    # Docker is preinstalled on Ubuntu runners; the integration tests use Testcontainers.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: day-4/piece1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore
+
+      - name: Test
+        run: dotnet test --no-build --logger "trx;LogFileName=test-results.trx" --collect:"XPlat Code Coverage"
+
+      - name: Merge coverage reports
+        if: ${{ !cancelled() }}
+        run: |
+          # One report per test project. The TRX logger also copies each report into
+          # TestResults/<run>/In/<machine>/; skip those copies so none is counted twice.
+          reports=$(find . -path '*/TestResults/*/coverage.cobertura.xml' -not -path '*/In/*' | sort)
+          count=$(printf '%s\n' "$reports" | grep -c . || true)
+          echo "Found ${count} coverage report(s); expected ${TEST_PROJECT_COUNT}."
+          printf '%s\n' "$reports"
+          if [ "$count" -ne "$TEST_PROJECT_COUNT" ]; then
+            echo "::error::Expected ${TEST_PROJECT_COUNT} coverage reports but found ${count}."
+            exit 1
+          fi
+          dotnet tool install --global dotnet-reportgenerator-globaltool --version "$REPORTGENERATOR_VERSION"
+          reportgenerator \
+            -reports:"$(printf '%s\n' "$reports" | paste -sd ';' -)" \
+            -targetdir:coverage-report \
+            -reporttypes:"Html;Cobertura;JsonSummary;MarkdownSummaryGithub"
+          cat coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: day-4/piece1/**/TestResults/**/*.trx
+          if-no-files-found: error
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            day-4/piece1/coverage-report
+            day-4/piece1/**/TestResults/**/coverage.cobertura.xml
+          if-no-files-found: error
+
+      - name: Enforce coverage threshold
+        run: |
+          # ReportGenerator skips unreadable reports without failing, so check they were all parsed.
+          parser=$(jq -er '.summary.parser' coverage-report/Summary.json) || parser="missing"
+          echo "Parser: ${parser}"
+          if [ "$parser" != "MultiReport (${TEST_PROJECT_COUNT}x Cobertura)" ]; then
+            echo "::error::Expected ${TEST_PROJECT_COUNT} valid Cobertura reports, got: ${parser}."
+            exit 1
+          fi
+          coverage=$(jq -er '.summary.linecoverage | numbers' coverage-report/Summary.json) || {
+            echo "::error::coverage-report/Summary.json is missing or has no numeric line coverage."
+            exit 1
+          }
+          echo "Merged line coverage: ${coverage}% (threshold ${COVERAGE_THRESHOLD}%)"
+          if awk -v c="$coverage" -v t="$COVERAGE_THRESHOLD" 'BEGIN { exit !(c < t) }'; then
+            echo "::error::Line coverage ${coverage}% is below the ${COVERAGE_THRESHOLD}% threshold."
+            exit 1
+          fi

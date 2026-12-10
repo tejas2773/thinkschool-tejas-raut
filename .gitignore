@@ -1,0 +1,14 @@
+# .NET build output
+bin/
+obj/
+
+# Test results and coverage reports
+TestResults/
+coverage-report/
+
+# Local SQLite databases
+*.db
+
+# Editor files
+.vs/
+*.user
