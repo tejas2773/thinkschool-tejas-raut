@@ -12,3 +12,8 @@ coverage-report/
 # Editor files
 .vs/
 *.user
+
+# Local secrets (docker --env-file, dotenv)
+*.env
+.env
+.env.*
