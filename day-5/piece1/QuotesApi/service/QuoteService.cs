@@ -25,6 +25,9 @@ public class QuoteService
         activity?.SetTag("quote.page", page);
         activity?.SetTag("quote.page_size", size);
 
+        // Day 5 exercise: intentional delay to diagnose with traces.
+        Thread.Sleep(1500);
+
         return await _repository.GetPageAsync(page, size, cancellationToken);
     }
 
