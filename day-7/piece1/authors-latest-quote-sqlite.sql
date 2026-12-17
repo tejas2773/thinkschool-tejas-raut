@@ -33,5 +33,4 @@ INNER JOIN RankedQuotes AS rq
         ON rq.Author = ac.Author
 WHERE rq.RowNum = 1
 ORDER BY ac.QuoteCount DESC,
-         ac.Author ASC
-LIMIT 10;
+         ac.Author ASC;
