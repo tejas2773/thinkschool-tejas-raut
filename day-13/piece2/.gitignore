@@ -1,0 +1,9 @@
+.azure
+# SQLite database and temporary files
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+
+# Personal interview notes
+interview_note.md
